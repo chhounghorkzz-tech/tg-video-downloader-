@@ -1,4 +1,3 @@
-import io
 import os
 import re
 import subprocess
@@ -10,10 +9,10 @@ import telebot
 from telebot import types
 import yt_dlp
 
-# Telegram Bot Token
-TOKEN = "8286034659:AAEc3xeBsxUGY_yKgR5mRcV04_FG_5gweuY"
+# Bot Token ថ្មី
+TOKEN = "8286034659:AAHuiL5pSMKPpM6sW76Q8gc2zmza_WGCOKY"
 
-# ដាក់ Gemini API Key (ណែនាំដាក់ក្នុង Environment Variable ឈ្មោះ GEMINI_API_KEY លើ Render)
+# ដាក់ Gemini API Key (ក្នុង Environment Variable ឈ្មោះ GEMINI_API_KEY លើ Render)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
@@ -113,9 +112,7 @@ def extract_candidate_frames(video_path: str, prefix: str) -> list[str]:
 
 
 def analyze_frames_with_ai(frame_paths: list[str], video_title: str) -> tuple[int, str]:
-    """
-    ប្រើ Gemini AI វិភាគរក Frame ដែលទាក់ទាញបំផុត (1..N) និងសរសេរ Hook ខ្លីសម្រាប់ Thumbnail
-    """
+    """ប្រើ Gemini AI វិភាគរក Frame ដែលទាក់ទាញបំផុត និងសរសេរ Hook ខ្លីសម្រាប់ Thumbnail"""
     if not GEMINI_API_KEY:
         return 1, "មើលឥឡូវនេះ!"
 
@@ -171,8 +168,6 @@ def build_ai_thumbnail(video_path: str, video_title: str, out_thumb: str, prefix
         raise ValueError("ទាញរូបភាពពីវីដេអូបានតិចជាង ២ សន្លឹក។")
 
     best_idx, hook_text = analyze_frames_with_ai(frames, video_title)
-
-    # ដាក់រូបដែល AI ជ្រើសជាចម្បងនៅខាងឆ្វេងធំ ហើយរូបផ្សេងទៀតនៅខាងស្តាំ
     ordered = [frames[best_idx - 1]] + [f for i, f in enumerate(frames) if (i + 1) != best_idx]
 
     width, height = 1280, 720
@@ -199,11 +194,9 @@ def build_ai_thumbnail(video_path: str, video_title: str, out_thumb: str, prefix
             canvas.paste(img_r, (half_w + 5, 0))
             draw.rectangle([half_w - 5, 0, half_w + 5, height], fill=(255, 255, 255))
 
-        # ផ្លាក Hook Highlight នៅជ្រុងក្រោមឆ្វេង
         draw.rectangle([25, 650, 520, 698], fill=(220, 38, 38))
         draw.text((40, 666), f"AI PICK: {hook_text}", fill=(255, 255, 255))
 
-        # ផ្លាក Make by thesal នៅជ្រុងក្រោមស្តាំ
         draw.rectangle([1035, 668, 1265, 708], fill=(0, 0, 0))
         draw.text((1055, 679), "Make by thesal", fill=(255, 255, 255))
 
@@ -321,5 +314,6 @@ def on_link_message(message):
 
 
 if __name__ == "__main__":
-    print("Thesal Bot (2 Buttons: Download + AI Thumbnail) is running...")
+    bot.remove_webhook()
+    print("Thesal Bot with new token is running...")
     bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
