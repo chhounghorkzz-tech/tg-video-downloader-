@@ -1,2 +1,4 @@
-python-telegram-bot>=22.0
+pyTelegramBotAPI
 yt-dlp
+Pillow
+google-genai
