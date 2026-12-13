@@ -67,6 +67,48 @@ def load_khmer_font(size: int, bold: bool = True):
     return ImageFont.load_default()
 
 
+def wrap_text_lines(draw: ImageDraw.ImageDraw, text: str, font, max_width: int, max_lines: int = 2) -> list[str]:
+    words = text.split()
+    if not words:
+        return [text]
+
+    lines = []
+    current = ""
+    for w in words:
+        test_line = f"{current} {w}".strip()
+        bbox = draw.textbbox((0, 0), test_line, font=font)
+        line_w = bbox[2] - bbox[0]
+        if line_w <= max_width or not current:
+            current = test_line
+        else:
+            lines.append(current)
+            current = w
+            if len(lines) >= max_lines:
+                break
+
+    if len(lines) < max_lines and current:
+        lines.append(current)
+
+    return lines[:max_lines]
+
+
+def draw_outlined_text(
+    draw: ImageDraw.ImageDraw,
+    pos: tuple[int, int],
+    text: str,
+    font,
+    fill=(255, 235, 59),
+    outline=(0, 0, 0),
+    stroke: int = 4,
+):
+    x, y = pos
+    for dx in range(-stroke, stroke + 1):
+        for dy in range(-stroke, stroke + 1):
+            if dx != 0 or dy != 0:
+                draw.text((x + dx, y + dy), text, font=font, fill=outline)
+    draw.text((x, y), text, font=font, fill=fill)
+
+
 def get_duration(path: str) -> float:
     cmd = [
         "ffprobe",
@@ -94,11 +136,11 @@ def download_video_from_link(url: str, out_path: str) -> tuple[str, str]:
         "quiet": True,
         "merge_output_format": "mp4",
     }
-    title = "Video"
+    title = "វីដេអូថ្មី"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         if isinstance(info, dict) and info.get("title"):
-            title = str(info["title"])
+            title = str(info["title"]).strip()
 
     if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
         raise FileNotFoundError("មិនអាចទាញយកវីដេអូពី Link នេះបានទេ។")
@@ -141,30 +183,52 @@ def extract_frames(video_path: str, prefix: str) -> list[str]:
     return frames
 
 
+def paste_smooth_horizontal(canvas: Image.Image, img: Image.Image, x_pos: int, blend_px: int = 90):
+    """ផ្គុំរូបភាពជាប់គ្នាបែប Smooth ដោយធ្វើ gradient fade នៅគែមឆ្វេង"""
+    img_rgba = img.convert("RGBA")
+    w, h = img_rgba.size
+
+    if x_pos <= 0 or blend_px <= 0:
+        canvas.paste(img_rgba, (max(0, x_pos), 0), img_rgba)
+        return
+
+    fade_w = min(blend_px, w)
+    mask = Image.new("L", (w, h), 255)
+    mask_px = mask.load()
+
+    for x in range(fade_w):
+        alpha = int(255 * (x / fade_w))
+        for y in range(h):
+            mask_px[x, y] = alpha
+
+    img_rgba.putalpha(mask)
+    canvas.alpha_composite(img_rgba, dest=(x_pos, 0))
+
+
 def create_collage_base(frame_paths: list[str], out_collage: str) -> str:
+    """ផ្គុំរូបភាព ២–៣ សន្លឹកជាប់គ្នា Smooth ទំហំ 1280x720 ដោយគ្មានក្រឡោន/ខ្សែខណ្ឌ"""
     w, h = 1280, 720
-    canvas = Image.new("RGB", (w, h), (15, 23, 42))
-    draw = ImageDraw.Draw(canvas)
+    canvas = Image.new("RGBA", (w, h), (15, 23, 42, 255))
 
     if len(frame_paths) >= 3:
-        im1 = Image.open(frame_paths[0]).convert("RGB").resize((420, 720), Image.Resampling.LANCZOS)
-        im2 = Image.open(frame_paths[1]).convert("RGB").resize((420, 720), Image.Resampling.LANCZOS)
-        im3 = Image.open(frame_paths[2]).convert("RGB").resize((420, 720), Image.Resampling.LANCZOS)
-        canvas.paste(im1, (0, 0))
-        canvas.paste(im2, (430, 0))
-        canvas.paste(im3, (860, 0))
-        draw.rectangle([420, 0, 430, 720], fill=(255, 255, 255))
-        draw.rectangle([850, 0, 860, 720], fill=(255, 255, 255))
-    else:
-        half = w // 2
-        im1 = Image.open(frame_paths[0]).convert("RGB").resize((half - 5, h), Image.Resampling.LANCZOS)
-        im2 = Image.open(frame_paths[1]).convert("RGB").resize((half - 5, h), Image.Resampling.LANCZOS)
-        canvas.paste(im1, (0, 0))
-        canvas.paste(im2, (half + 5, 0))
-        draw.rectangle([half - 5, 0, half + 5, h], fill=(255, 255, 255))
+        # ត្រួតគ្នាបន្តិចដើម្បីឱ្យការ Blend ឆ្លងកាត់គ្នាបាន Smooth មិនដាច់គែម
+        im1 = Image.open(frame_paths[0]).convert("RGB").resize((480, h), Image.Resampling.LANCZOS)
+        im2 = Image.open(frame_paths[1]).convert("RGB").resize((480, h), Image.Resampling.LANCZOS)
+        im3 = Image.open(frame_paths[2]).convert("RGB").resize((480, h), Image.Resampling.LANCZOS)
 
+        canvas.paste(im1.convert("RGBA"), (0, 0))
+        paste_smooth_horizontal(canvas, im2, x_pos=400, blend_px=80)
+        paste_smooth_horizontal(canvas, im3, x_pos=800, blend_px=80)
+    else:
+        im1 = Image.open(frame_paths[0]).convert("RGB").resize((680, h), Image.Resampling.LANCZOS)
+        im2 = Image.open(frame_paths[1]).convert("RGB").resize((680, h), Image.Resampling.LANCZOS)
+
+        canvas.paste(im1.convert("RGBA"), (0, 0))
+        paste_smooth_horizontal(canvas, im2, x_pos=600, blend_px=80)
+
+    final_rgb = canvas.convert("RGB")
     remove_file(out_collage)
-    canvas.save(out_collage, format="JPEG", quality=92)
+    final_rgb.save(out_collage, format="JPEG", quality=93)
     return out_collage
 
 
@@ -174,11 +238,11 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
 
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = (
-        f"Create a high-impact 16:9 YouTube thumbnail (1280x720) combining the scenes from the attached image "
+        f"Create a high-impact 16:9 YouTube thumbnail (1280x720) using the seamlessly blended multi-scene image provided "
         f"for the video titled: '{video_title}'. "
-        "Add bold Khmer headline text with strong outline and bright yellow/white highlight so it is easy to read, "
-        "add subtle red/yellow indicator arrows or highlight rings on key moments, enhance contrast and colors, "
-        "and add a clean bottom banner with a short Khmer hook. Keep faces natural and clear."
+        "Keep the scenes smoothly blended together with NO grid boxes, NO harsh borders, and NO dividing lines. "
+        f"Display the title '{video_title}' clearly in bold Khmer text with dark outline and bright yellow/white highlight. "
+        "Enhance visual appeal and clarity naturally without adding any creator watermark."
     )
 
     with open(collage_path, "rb") as f:
@@ -226,21 +290,34 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
 
 
 def fallback_khmer_thumbnail(collage_path: str, video_title: str, out_thumb: str):
-    img = Image.open(collage_path).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
-    draw = ImageDraw.Draw(img)
+    """បម្រុងទុកដោយរក្សារូបភាព Smooth ជាប់គ្នា + ដាក់ចំណងជើងវីដេអូ (គ្មានប្រអប់ក្រឡោន)"""
+    img = Image.open(collage_path).convert("RGBA").resize((1280, 720), Image.Resampling.LANCZOS)
 
-    draw.rectangle([0, 510, 1280, 720], fill=(15, 23, 42))
-    draw.rectangle([0, 668, 1280, 720], fill=(220, 38, 38))
+    # ធ្វើ Gradient ងងឹតស្រាលៗតែនៅផ្នែកខាងក្រោមដើម្បីឱ្យអក្សរចំណងជើងអានច្បាស់ ដោយមិនបិទរូបភាពខាងលើ
+    grad = Image.new("L", (1280, 720), 0)
+    grad_px = grad.load()
+    for y in range(420, 720):
+        alpha = int(195 * ((y - 420) / 300))
+        for x in range(1280):
+            grad_px[x, y] = alpha
 
-    font_title = load_khmer_font(42, bold=True)
-    font_sub = load_khmer_font(26, bold=False)
+    dark_overlay = Image.new("RGBA", (1280, 720), (10, 15, 28, 255))
+    dark_overlay.putalpha(grad)
+    composed = Image.alpha_composite(img, dark_overlay).convert("RGB")
 
-    clean_title = (video_title or "ចំណុចទាក់ទាញក្នុងវីដេអូ").strip()[:42]
-    draw.text((32, 535), clean_title, font=font_title, fill=(255, 230, 0))
-    draw.text((32, 678), "Make by thesal", font=font_sub, fill=(255, 255, 255))
+    draw = ImageDraw.Draw(composed)
+    font_title = load_khmer_font(44, bold=True)
+    clean_title = (video_title or "វីដេអូថ្មី").strip()
+    lines = wrap_text_lines(draw, clean_title, font_title, max_width=1200, max_lines=2)
+
+    y_pos = 525
+    for idx, line in enumerate(lines):
+        color = (255, 235, 59) if idx == 0 else (255, 255, 255)
+        draw_outlined_text(draw, (40, y_pos), line, font_title, fill=color, outline=(0, 0, 0), stroke=4)
+        y_pos += 72
 
     remove_file(out_thumb)
-    img.save(out_thumb, format="JPEG", quality=95)
+    composed.save(out_thumb, format="JPEG", quality=95)
 
 
 def build_thumbnail_workflow(video_path: str, video_title: str, out_thumb: str, prefix: str) -> str:
@@ -268,7 +345,7 @@ def cmd_start(message):
     user_mode[cid] = None
     bot.send_message(
         cid,
-        "សួស្តី! 👋 <b>Thesal Downloader & AI Thumbnail</b>\nសូមជ្រើសរើសមុខងារ ២ ខាងក្រោម៖",
+        "សួស្តី! 👋 សូមជ្រើសរើសមុខងារ ២ ខាងក្រោម៖",
         reply_markup=two_buttons_menu(),
     )
 
@@ -291,7 +368,7 @@ def on_two_buttons_click(call):
         user_mode[cid] = "AI_THUMB"
         bot.send_message(
             cid,
-            "🤖 <b>បង្កើត ថាមនែល by AI</b>\nសូមផ្ញើ <b>Link វីដេអូ</b> ចូលមកទីនេះ ខ្ញុំនឹងទាញវីដេអូ យករូបភាពក្នុងវីដេអូ និងបង្កើតជា <b>ថាមនែល</b> ជូន!",
+            "🤖 <b>បង្កើត ថាមនែល by AI</b>\nសូមផ្ញើ <b>Link វីដេអូ</b> ចូលមកទីនេះ ខ្ញុំនឹងយកចំណងជើង និងរូបភាពពីវីដេអូមកបង្កើតជា <b>ថាមនែល</b> ជូន!",
         )
 
 
@@ -322,10 +399,10 @@ def on_link_message(message):
     if mode == "DL":
         wait_msg = bot.send_message(cid, "📥 កំពុងទាញយកវីដេអូពី Link... ⏳")
         try:
-            download_video_from_link(url, video_path)
+            _, title = download_video_from_link(url, video_path)
             bot.edit_message_text("📤 កំពុងផ្ញើវីដេអូជូនអ្នក...", cid, wait_msg.message_id)
             with open(video_path, "rb") as vf:
-                bot.send_video(cid, vf, caption="ដោនឡូតបានជោគជ័យ! ✅\nMake by thesal")
+                bot.send_video(cid, vf, caption=f"🎬 <b>{title}</b>")
             try:
                 bot.delete_message(cid, wait_msg.message_id)
             except Exception:
@@ -348,7 +425,7 @@ def on_link_message(message):
                 bot.send_photo(
                     cid,
                     img_f,
-                    caption="🤖 <b>ថាមនែល by AI (1280x720)</b> រួចរាល់! ✅\nMake by thesal",
+                    caption=f"🖼️ <b>{title}</b>",
                 )
             try:
                 bot.delete_message(cid, wait_msg.message_id)
@@ -365,5 +442,5 @@ def on_link_message(message):
 
 if __name__ == "__main__":
     bot.remove_webhook()
-    print("Thesal Bot with AI Thumbnail & Khmer fonts is running...")
+    print("Bot is running...")
     bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
