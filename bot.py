@@ -16,6 +16,8 @@ TOKEN = "8286034659:AAHuiL5pSMKPpM6sW76Q8gc2zmza_WGCOKY"
 # Gemini API Key (ដាក់ក្នុង Render -> Environment -> KEY: GEMINI_API_KEY, VALUE: <Key របស់អ្នក>)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
+MAX_TG_BYTES = 50 * 1024 * 1024  # 50MB
+
 bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
 
 # រក្សាស្ថានភាពតាម chat_id: "DL" ឬ "AI_THUMB"
@@ -127,6 +129,40 @@ def get_duration(path: str) -> float:
         return 0.0
 
 
+def compress_to_under_50mb(src_path: str, dst_path: str) -> str:
+    """បង្រួមវីដេអូឱ្យក្រោម 50MB ដើម្បីកុំឱ្យជាប់ Error 413 លើ Telegram Bot API"""
+    remove_file(dst_path)
+    dur = get_duration(src_path)
+    if dur <= 0:
+        dur = 60.0
+
+    target_bits = 45 * 8 * 1024 * 1024
+    audio_bps = 128_000
+    video_bps = max(250_000, int((target_bits / dur) - audio_bps))
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        src_path,
+        "-vf",
+        "scale=-2:720",
+        "-c:v",
+        "libx264",
+        "-b:v",
+        str(video_bps),
+        "-preset",
+        "fast",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        dst_path,
+    ]
+    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    return dst_path
+
+
 def download_video_from_link(url: str, out_path: str) -> tuple[str, str]:
     remove_file(out_path)
     ydl_opts = {
@@ -184,7 +220,6 @@ def extract_frames(video_path: str, prefix: str) -> list[str]:
 
 
 def paste_smooth_horizontal(canvas: Image.Image, img: Image.Image, x_pos: int, blend_px: int = 110):
-    """ផ្គុំរូបភាពជាប់គ្នាបែប Smooth ដោយធ្វើ gradient fade នៅគែមឆ្វេង ដោយគ្មានបន្ទាត់ខណ្ឌ"""
     img_rgba = img.convert("RGBA")
     w, h = img_rgba.size
 
@@ -206,7 +241,6 @@ def paste_smooth_horizontal(canvas: Image.Image, img: Image.Image, x_pos: int, b
 
 
 def create_collage_base(frame_paths: list[str], out_collage: str) -> str:
-    """ផ្គុំរូបភាព ២–៣ សន្លឹកជាប់គ្នា Smooth ទំហំ 1280x720 ដោយគ្មានក្រឡោន/ខ្សែខណ្ឌ"""
     w, h = 1280, 720
     canvas = Image.new("RGBA", (w, h), (15, 23, 42, 255))
 
@@ -237,7 +271,7 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
 
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = (
-        f"Create a clean, eye-catching 16:9 YouTube thumbnail (1280x720) using the smoothly blended multi-scene image provided "
+        f"Create a clean, eye-catching 16:9 YouTube thumbnail (1280x720) using the seamlessly blended multi-scene image provided "
         f"for the video titled: '{video_title}'. "
         "Keep all scenes seamlessly blended together with NO grid lines, NO borders, and NO dividing bars. "
         f"Display ONLY the video title '{video_title}' in bold Khmer text with dark outline and bright yellow/white highlight. "
@@ -289,7 +323,6 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
 
 
 def fallback_khmer_thumbnail(collage_path: str, video_title: str, out_thumb: str):
-    """ផ្គុំ Smooth ជាប់គ្នា ហើយដាក់តែចំណងជើងវីដេអូប៉ុណ្ណោះ (គ្មាន View / គ្មាន Make by thesal)"""
     img = Image.open(collage_path).convert("RGBA").resize((1280, 720), Image.Resampling.LANCZOS)
 
     grad = Image.new("L", (1280, 720), 0)
@@ -392,14 +425,26 @@ def on_link_message(message):
     url = url_match.group(0)
     stamp = f"{cid}_{int(time.time())}"
     video_path = f"vid_{stamp}.mp4"
+    comp_path = f"comp_{stamp}.mp4"
     thumb_path = f"ai_thumb_{stamp}.jpg"
 
     if mode == "DL":
         wait_msg = bot.send_message(cid, "📥 កំពុងទាញយកវីដេអូពី Link... ⏳")
         try:
             _, title = download_video_from_link(url, video_path)
+            send_path = video_path
+
+            if os.path.getsize(video_path) > MAX_TG_BYTES:
+                size_mb = os.path.getsize(video_path) / (1024 * 1024)
+                bot.edit_message_text(
+                    f"📦 វីដេអូធំ {size_mb:.1f}MB (&gt;50MB)។ កំពុងបង្រួមឱ្យផ្ញើបានលើ Telegram...",
+                    cid,
+                    wait_msg.message_id,
+                )
+                send_path = compress_to_under_50mb(video_path, comp_path)
+
             bot.edit_message_text("📤 កំពុងផ្ញើវីដេអូជូនអ្នក...", cid, wait_msg.message_id)
-            with open(video_path, "rb") as vf:
+            with open(send_path, "rb") as vf:
                 bot.send_video(cid, vf, caption=f"🎬 <b>{title}</b>")
             try:
                 bot.delete_message(cid, wait_msg.message_id)
@@ -408,6 +453,7 @@ def on_link_message(message):
         except Exception as e:
             bot.edit_message_text(f"❌ បញ្ហាដោនឡូតវីដេអូ៖ {str(e)[:140]}", cid, wait_msg.message_id)
         finally:
+            remove_file(comp_path)
             remove_file(video_path)
 
         bot.send_message(cid, "ជ្រើសរើសមុខងារបន្ត៖", reply_markup=two_buttons_menu())
@@ -433,6 +479,7 @@ def on_link_message(message):
             bot.edit_message_text(f"❌ បញ្ហាបង្កើត ថាមនែល by AI៖ {str(e)[:140]}", cid, wait_msg.message_id)
         finally:
             remove_file(thumb_path)
+            remove_file(comp_path)
             remove_file(video_path)
 
         bot.send_message(cid, "ជ្រើសរើសមុខងារបន្ត៖", reply_markup=two_buttons_menu())
