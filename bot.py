@@ -183,8 +183,8 @@ def extract_frames(video_path: str, prefix: str) -> list[str]:
     return frames
 
 
-def paste_smooth_horizontal(canvas: Image.Image, img: Image.Image, x_pos: int, blend_px: int = 90):
-    """ផ្គុំរូបភាពជាប់គ្នាបែប Smooth ដោយធ្វើ gradient fade នៅគែមឆ្វេង"""
+def paste_smooth_horizontal(canvas: Image.Image, img: Image.Image, x_pos: int, blend_px: int = 110):
+    """ផ្គុំរូបភាពជាប់គ្នាបែប Smooth ដោយធ្វើ gradient fade នៅគែមឆ្វេង ដោយគ្មានបន្ទាត់ខណ្ឌ"""
     img_rgba = img.convert("RGBA")
     w, h = img_rgba.size
 
@@ -211,20 +211,19 @@ def create_collage_base(frame_paths: list[str], out_collage: str) -> str:
     canvas = Image.new("RGBA", (w, h), (15, 23, 42, 255))
 
     if len(frame_paths) >= 3:
-        # ត្រួតគ្នាបន្តិចដើម្បីឱ្យការ Blend ឆ្លងកាត់គ្នាបាន Smooth មិនដាច់គែម
-        im1 = Image.open(frame_paths[0]).convert("RGB").resize((480, h), Image.Resampling.LANCZOS)
-        im2 = Image.open(frame_paths[1]).convert("RGB").resize((480, h), Image.Resampling.LANCZOS)
-        im3 = Image.open(frame_paths[2]).convert("RGB").resize((480, h), Image.Resampling.LANCZOS)
+        im1 = Image.open(frame_paths[0]).convert("RGB").resize((500, h), Image.Resampling.LANCZOS)
+        im2 = Image.open(frame_paths[1]).convert("RGB").resize((500, h), Image.Resampling.LANCZOS)
+        im3 = Image.open(frame_paths[2]).convert("RGB").resize((500, h), Image.Resampling.LANCZOS)
 
         canvas.paste(im1.convert("RGBA"), (0, 0))
-        paste_smooth_horizontal(canvas, im2, x_pos=400, blend_px=80)
-        paste_smooth_horizontal(canvas, im3, x_pos=800, blend_px=80)
+        paste_smooth_horizontal(canvas, im2, x_pos=390, blend_px=110)
+        paste_smooth_horizontal(canvas, im3, x_pos=780, blend_px=110)
     else:
-        im1 = Image.open(frame_paths[0]).convert("RGB").resize((680, h), Image.Resampling.LANCZOS)
-        im2 = Image.open(frame_paths[1]).convert("RGB").resize((680, h), Image.Resampling.LANCZOS)
+        im1 = Image.open(frame_paths[0]).convert("RGB").resize((700, h), Image.Resampling.LANCZOS)
+        im2 = Image.open(frame_paths[1]).convert("RGB").resize((700, h), Image.Resampling.LANCZOS)
 
         canvas.paste(im1.convert("RGBA"), (0, 0))
-        paste_smooth_horizontal(canvas, im2, x_pos=600, blend_px=80)
+        paste_smooth_horizontal(canvas, im2, x_pos=580, blend_px=110)
 
     final_rgb = canvas.convert("RGB")
     remove_file(out_collage)
@@ -238,11 +237,11 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
 
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = (
-        f"Create a high-impact 16:9 YouTube thumbnail (1280x720) using the seamlessly blended multi-scene image provided "
+        f"Create a clean, eye-catching 16:9 YouTube thumbnail (1280x720) using the smoothly blended multi-scene image provided "
         f"for the video titled: '{video_title}'. "
-        "Keep the scenes smoothly blended together with NO grid boxes, NO harsh borders, and NO dividing lines. "
-        f"Display the title '{video_title}' clearly in bold Khmer text with dark outline and bright yellow/white highlight. "
-        "Enhance visual appeal and clarity naturally without adding any creator watermark."
+        "Keep all scenes seamlessly blended together with NO grid lines, NO borders, and NO dividing bars. "
+        f"Display ONLY the video title '{video_title}' in bold Khmer text with dark outline and bright yellow/white highlight. "
+        "Do NOT include view counts, reaction counts, numbers, or any creator/channel signature."
     )
 
     with open(collage_path, "rb") as f:
@@ -290,14 +289,13 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
 
 
 def fallback_khmer_thumbnail(collage_path: str, video_title: str, out_thumb: str):
-    """បម្រុងទុកដោយរក្សារូបភាព Smooth ជាប់គ្នា + ដាក់ចំណងជើងវីដេអូ (គ្មានប្រអប់ក្រឡោន)"""
+    """ផ្គុំ Smooth ជាប់គ្នា ហើយដាក់តែចំណងជើងវីដេអូប៉ុណ្ណោះ (គ្មាន View / គ្មាន Make by thesal)"""
     img = Image.open(collage_path).convert("RGBA").resize((1280, 720), Image.Resampling.LANCZOS)
 
-    # ធ្វើ Gradient ងងឹតស្រាលៗតែនៅផ្នែកខាងក្រោមដើម្បីឱ្យអក្សរចំណងជើងអានច្បាស់ ដោយមិនបិទរូបភាពខាងលើ
     grad = Image.new("L", (1280, 720), 0)
     grad_px = grad.load()
-    for y in range(420, 720):
-        alpha = int(195 * ((y - 420) / 300))
+    for y in range(430, 720):
+        alpha = int(200 * ((y - 430) / 290))
         for x in range(1280):
             grad_px[x, y] = alpha
 
@@ -306,11 +304,11 @@ def fallback_khmer_thumbnail(collage_path: str, video_title: str, out_thumb: str
     composed = Image.alpha_composite(img, dark_overlay).convert("RGB")
 
     draw = ImageDraw.Draw(composed)
-    font_title = load_khmer_font(44, bold=True)
+    font_title = load_khmer_font(46, bold=True)
     clean_title = (video_title or "វីដេអូថ្មី").strip()
     lines = wrap_text_lines(draw, clean_title, font_title, max_width=1200, max_lines=2)
 
-    y_pos = 525
+    y_pos = 535 if len(lines) == 2 else 575
     for idx, line in enumerate(lines):
         color = (255, 235, 59) if idx == 0 else (255, 255, 255)
         draw_outlined_text(draw, (40, y_pos), line, font_title, fill=color, outline=(0, 0, 0), stroke=4)
