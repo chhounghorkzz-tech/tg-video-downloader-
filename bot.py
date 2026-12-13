@@ -1,3 +1,4 @@
+import io
 import os
 import re
 import subprocess
@@ -12,13 +13,12 @@ import yt_dlp
 # Telegram Bot Token
 TOKEN = "8286034659:AAHuiL5pSMKPpM6sW76Q8gc2zmza_WGCOKY"
 
-# Gemini API Key (ដាក់ក្នុង Render -> Environment -> GEMINI_API_KEY)
+# Gemini API Key (ដាក់ក្នុង Render -> Environment -> KEY: GEMINI_API_KEY, VALUE: <Key របស់អ្នក>)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
-# ដាក់ path font ខ្មែរ (ឧទាហរណ៍: "fonts/KhmerOS_muollight.ttf" ឬ "KhmerOS_muollight.ttf" ក្នុង Repo)
-KHMER_FONT_PATH = os.environ.get("KHMER_FONT_PATH", "KhmerOS_muollight.ttf").strip()
-
 bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
+
+# រក្សាស្ថានភាពតាម chat_id: "DL" ឬ "AI_THUMB"
 user_mode = {}
 
 
@@ -37,21 +37,33 @@ def remove_file(path: str | None):
             pass
 
 
-def load_khmer_font(size: int):
-    candidates = [
-        KHMER_FONT_PATH,
-        "fonts/KhmerOS_muollight.ttf",
-        "fonts/KhmerOS_siemreap.ttf",
-        "KhmerOS_siemreap.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansKhmer-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ]
-    for p in candidates:
-        if p and os.path.exists(p):
+def load_khmer_font(size: int, bold: bool = True):
+    if bold:
+        candidates = [
+            "Battambang-Black.ttf",
+            "fonts/Battambang-Black.ttf",
+            "Battambang-Bold.ttf",
+            "fonts/Battambang-Bold.ttf",
+            "Khmer S4 Regular.ttf",
+            "fonts/Khmer S4 Regular.ttf",
+        ]
+    else:
+        candidates = [
+            "Battambang-Bold.ttf",
+            "fonts/Battambang-Bold.ttf",
+            "Khmer S4 Regular.ttf",
+            "fonts/Khmer S4 Regular.ttf",
+            "Battambang-Black.ttf",
+            "fonts/Battambang-Black.ttf",
+        ]
+
+    for font_path in candidates:
+        if os.path.exists(font_path):
             try:
-                return ImageFont.truetype(p, size=size)
+                return ImageFont.truetype(font_path, size=size)
             except Exception:
                 continue
+
     return ImageFont.load_default()
 
 
@@ -94,7 +106,7 @@ def download_video_from_link(url: str, out_path: str) -> tuple[str, str]:
     return out_path, title
 
 
-def extract_3_frames(video_path: str, prefix: str) -> list[str]:
+def extract_frames(video_path: str, prefix: str) -> list[str]:
     dur = get_duration(video_path)
     if dur <= 0:
         dur = 12.0
@@ -130,7 +142,6 @@ def extract_3_frames(video_path: str, prefix: str) -> list[str]:
 
 
 def create_collage_base(frame_paths: list[str], out_collage: str) -> str:
-    """ផ្គុំរូបភាព ២-៣ សន្លឹកចូលគ្នា 1280x720 ជាមូលដ្ឋានឱ្យ AI កែលម្អ"""
     w, h = 1280, 720
     canvas = Image.new("RGB", (w, h), (15, 23, 42))
     draw = ImageDraw.Draw(canvas)
@@ -158,17 +169,16 @@ def create_collage_base(frame_paths: list[str], out_collage: str) -> str:
 
 
 def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: str) -> str | None:
-    """ប្រើ Gemini AI បង្កើតរូប Thumbnail 16:9 ទាក់ទាញពី Collage + ចំណងជើង"""
     if not GEMINI_API_KEY:
         return None
 
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = (
-        f"Create a high-impact 16:9 YouTube news/story thumbnail (1280x720) combining the scenes from the attached image "
+        f"Create a high-impact 16:9 YouTube thumbnail (1280x720) combining the scenes from the attached image "
         f"for the video titled: '{video_title}'. "
-        "Add bold Khmer headline text with thick dark outline and vibrant yellow/white highlight so it stands out clearly, "
-        "add subtle red/yellow indicator arrows or highlight rings on key subjects, boost contrast and clarity, "
-        "and add a sleek bottom bar with a concise Khmer summary/location tag. Keep faces clear and natural."
+        "Add bold Khmer headline text with strong outline and bright yellow/white highlight so it is easy to read, "
+        "add subtle red/yellow indicator arrows or highlight rings on key moments, enhance contrast and colors, "
+        "and add a clean bottom banner with a short Khmer hook. Keep faces natural and clear."
     )
 
     with open(collage_path, "rb") as f:
@@ -188,7 +198,7 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
                 )
                 if res.generated_images:
                     raw = res.generated_images[0].image.image_bytes
-                    im = Image.open(io_bytes_to_pil(raw)).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+                    im = Image.open(io.BytesIO(raw)).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
                     im.save(out_thumb, format="JPEG", quality=95)
                     return out_thumb
             else:
@@ -206,7 +216,7 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
                     for part in (cand.content.parts if cand.content and cand.content.parts else []):
                         inline = getattr(part, "inline_data", None)
                         if inline and getattr(inline, "data", None):
-                            im = Image.open(io_bytes_to_pil(inline.data)).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+                            im = Image.open(io.BytesIO(inline.data)).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
                             im.save(out_thumb, format="JPEG", quality=95)
                             return out_thumb
         except Exception:
@@ -215,42 +225,35 @@ def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: 
     return None
 
 
-def io_bytes_to_pil(data: bytes):
-    import io
-    return io.BytesIO(data)
-
-
-def fallback_pillow_thumbnail(collage_path: str, video_title: str, out_thumb: str):
-    """បម្រុងទុកដោយ Pillow + Font ខ្មែរ បើ AI Image មិនឆ្លើយតប"""
+def fallback_khmer_thumbnail(collage_path: str, video_title: str, out_thumb: str):
     img = Image.open(collage_path).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(img)
 
-    # ដាក់ស្រមោលខ្មៅផ្នែកខាងក្រោមដើម្បីឱ្យអក្សរលេចច្បាស់
-    draw.rectangle([0, 500, 1280, 720], fill=(15, 23, 42))
-    draw.rectangle([0, 665, 1280, 720], fill=(220, 38, 38))
+    draw.rectangle([0, 510, 1280, 720], fill=(15, 23, 42))
+    draw.rectangle([0, 668, 1280, 720], fill=(220, 38, 38))
 
-    font_big = load_khmer_font(46)
-    font_small = load_khmer_font(28)
+    font_title = load_khmer_font(42, bold=True)
+    font_sub = load_khmer_font(26, bold=False)
 
-    headline = (video_title or "ចំណុចទាក់ទាញក្នុងវីដេអូ")[:36]
-    draw.text((32, 525), headline, font=font_big, fill=(255, 230, 0))
-    draw.text((32, 675), "Make by thesal", font=font_small, fill=(255, 255, 255))
+    clean_title = (video_title or "ចំណុចទាក់ទាញក្នុងវីដេអូ").strip()[:42]
+    draw.text((32, 535), clean_title, font=font_title, fill=(255, 230, 0))
+    draw.text((32, 678), "Make by thesal", font=font_sub, fill=(255, 255, 255))
 
     remove_file(out_thumb)
     img.save(out_thumb, format="JPEG", quality=95)
 
 
 def build_thumbnail_workflow(video_path: str, video_title: str, out_thumb: str, prefix: str) -> str:
-    frames = extract_3_frames(video_path, prefix)
+    frames = extract_frames(video_path, prefix)
     if len(frames) < 2:
-        raise ValueError("មិនអាចទាញរូបភាពពីវីដេអូបានគ្រប់គ្រាន់ទេ។")
+        raise ValueError("ទាញរូបភាពពីវីដេអូបានតិចជាង ២ សន្លឹក។")
 
     collage_path = f"{prefix}_collage.jpg"
     try:
         create_collage_base(frames, collage_path)
         ai_out = generate_ai_thumbnail_image(collage_path, video_title, out_thumb)
         if not ai_out or not os.path.exists(out_thumb):
-            fallback_pillow_thumbnail(collage_path, video_title, out_thumb)
+            fallback_khmer_thumbnail(collage_path, video_title, out_thumb)
     finally:
         remove_file(collage_path)
         for fp in frames:
@@ -362,5 +365,5 @@ def on_link_message(message):
 
 if __name__ == "__main__":
     bot.remove_webhook()
-    print("Thesal Bot with AI Thumbnail is running...")
+    print("Thesal Bot with AI Thumbnail & Khmer fonts is running...")
     bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
