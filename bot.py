@@ -4,20 +4,21 @@ import subprocess
 import time
 from google import genai
 from google.genai import types as genai_types
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 import telebot
 from telebot import types
 import yt_dlp
 
-# Bot Token ថ្មី
+# Telegram Bot Token
 TOKEN = "8286034659:AAHuiL5pSMKPpM6sW76Q8gc2zmza_WGCOKY"
 
-# ដាក់ Gemini API Key (ក្នុង Environment Variable ឈ្មោះ GEMINI_API_KEY លើ Render)
+# Gemini API Key (ដាក់ក្នុង Render -> Environment -> GEMINI_API_KEY)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
-bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
+# ដាក់ path font ខ្មែរ (ឧទាហរណ៍: "fonts/KhmerOS_muollight.ttf" ឬ "KhmerOS_muollight.ttf" ក្នុង Repo)
+KHMER_FONT_PATH = os.environ.get("KHMER_FONT_PATH", "KhmerOS_muollight.ttf").strip()
 
-# រក្សាស្ថានភាពតាម chat_id: "DL" ឬ "AI_THUMB"
+bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
 user_mode = {}
 
 
@@ -34,6 +35,24 @@ def remove_file(path: str | None):
             os.remove(path)
         except Exception:
             pass
+
+
+def load_khmer_font(size: int):
+    candidates = [
+        KHMER_FONT_PATH,
+        "fonts/KhmerOS_muollight.ttf",
+        "fonts/KhmerOS_siemreap.ttf",
+        "KhmerOS_siemreap.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansKhmer-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    for p in candidates:
+        if p and os.path.exists(p):
+            try:
+                return ImageFont.truetype(p, size=size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
 
 
 def get_duration(path: str) -> float:
@@ -75,21 +94,20 @@ def download_video_from_link(url: str, out_path: str) -> tuple[str, str]:
     return out_path, title
 
 
-def extract_candidate_frames(video_path: str, prefix: str) -> list[str]:
-    """ទាញរូបភាព ៣ សន្លឹកពីវីដេអូ (ដើម ២៥%, កណ្តាល ៥០%, ចុង ៧៥%)"""
+def extract_3_frames(video_path: str, prefix: str) -> list[str]:
     dur = get_duration(video_path)
     if dur <= 0:
         dur = 12.0
 
     points = [
-        max(0.5, dur * 0.25),
+        max(0.5, dur * 0.20),
         max(1.0, dur * 0.50),
-        max(1.5, dur * 0.75),
+        max(1.5, dur * 0.80),
     ]
 
     frames = []
     for idx, sec in enumerate(points, start=1):
-        f_path = f"{prefix}_frame_{idx}.jpg"
+        f_path = f"{prefix}_fr_{idx}.jpg"
         remove_file(f_path)
         cmd = [
             "ffmpeg",
@@ -111,105 +129,134 @@ def extract_candidate_frames(video_path: str, prefix: str) -> list[str]:
     return frames
 
 
-def analyze_frames_with_ai(frame_paths: list[str], video_title: str) -> tuple[int, str]:
-    """ប្រើ Gemini AI វិភាគរក Frame ដែលទាក់ទាញបំផុត និងសរសេរ Hook ខ្លីសម្រាប់ Thumbnail"""
-    if not GEMINI_API_KEY:
-        return 1, "មើលឥឡូវនេះ!"
-
-    client = genai.Client(api_key=GEMINI_API_KEY)
-    contents = [
-        f"ចំណងជើងវីដេអូ៖ {video_title}\n"
-        f"ខ្ញុំមានរូបភាព {len(frame_paths)} សន្លឹកពីក្នុងវីដេអូ។\n"
-        "សូមជ្រើសរើសលេខរូបភាពដែលទាក់ទាញចំណាប់អារម្មណ៍បំផុតសម្រាប់ធ្វើ Thumbnail YouTube (1 ដល់ "
-        f"{len(frame_paths)}) និងសរសេរឃ្លា Hook ខ្លីៗ (១-៤ ពាក្យ ភាសាខ្មែរ) ឱ្យចាប់អារម្មណ៍។\n"
-        "ឆ្លើយតាមទម្រង់បន្ទាត់ពីរយ៉ាងពិតប្រាកដ៖\n"
-        "BEST: <លេខ>\n"
-        "HOOK: <ឃ្លាខ្លី>"
-    ]
-
-    for fp in frame_paths:
-        with open(fp, "rb") as f:
-            contents.append(
-                genai_types.Part.from_bytes(
-                    data=f.read(),
-                    mime_type="image/jpeg",
-                )
-            )
-
-    try:
-        resp = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=contents,
-        )
-        raw_out = (resp.text or "").strip()
-
-        best_idx = 1
-        m_best = re.search(r"BEST:\s*(\d+)", raw_out, re.IGNORECASE)
-        if m_best:
-            cand = int(m_best.group(1))
-            if 1 <= cand <= len(frame_paths):
-                best_idx = cand
-
-        hook_text = "មើលឱ្យចប់!"
-        m_hook = re.search(r"HOOK:\s*(.+)", raw_out, re.IGNORECASE)
-        if m_hook:
-            cleaned = m_hook.group(1).strip().strip('"').strip("*")
-            if cleaned:
-                hook_text = cleaned[:30]
-
-        return best_idx, hook_text
-    except Exception:
-        return 1, "មើលឥឡូវនេះ!"
-
-
-def build_ai_thumbnail(video_path: str, video_title: str, out_thumb: str, prefix: str) -> tuple[str, str]:
-    frames = extract_candidate_frames(video_path, prefix)
-    if len(frames) < 2:
-        raise ValueError("ទាញរូបភាពពីវីដេអូបានតិចជាង ២ សន្លឹក។")
-
-    best_idx, hook_text = analyze_frames_with_ai(frames, video_title)
-    ordered = [frames[best_idx - 1]] + [f for i, f in enumerate(frames) if (i + 1) != best_idx]
-
-    width, height = 1280, 720
-    canvas = Image.new("RGB", (width, height), (15, 23, 42))
+def create_collage_base(frame_paths: list[str], out_collage: str) -> str:
+    """ផ្គុំរូបភាព ២-៣ សន្លឹកចូលគ្នា 1280x720 ជាមូលដ្ឋានឱ្យ AI កែលម្អ"""
+    w, h = 1280, 720
+    canvas = Image.new("RGB", (w, h), (15, 23, 42))
     draw = ImageDraw.Draw(canvas)
 
+    if len(frame_paths) >= 3:
+        im1 = Image.open(frame_paths[0]).convert("RGB").resize((420, 720), Image.Resampling.LANCZOS)
+        im2 = Image.open(frame_paths[1]).convert("RGB").resize((420, 720), Image.Resampling.LANCZOS)
+        im3 = Image.open(frame_paths[2]).convert("RGB").resize((420, 720), Image.Resampling.LANCZOS)
+        canvas.paste(im1, (0, 0))
+        canvas.paste(im2, (430, 0))
+        canvas.paste(im3, (860, 0))
+        draw.rectangle([420, 0, 430, 720], fill=(255, 255, 255))
+        draw.rectangle([850, 0, 860, 720], fill=(255, 255, 255))
+    else:
+        half = w // 2
+        im1 = Image.open(frame_paths[0]).convert("RGB").resize((half - 5, h), Image.Resampling.LANCZOS)
+        im2 = Image.open(frame_paths[1]).convert("RGB").resize((half - 5, h), Image.Resampling.LANCZOS)
+        canvas.paste(im1, (0, 0))
+        canvas.paste(im2, (half + 5, 0))
+        draw.rectangle([half - 5, 0, half + 5, h], fill=(255, 255, 255))
+
+    remove_file(out_collage)
+    canvas.save(out_collage, format="JPEG", quality=92)
+    return out_collage
+
+
+def generate_ai_thumbnail_image(collage_path: str, video_title: str, out_thumb: str) -> str | None:
+    """ប្រើ Gemini AI បង្កើតរូប Thumbnail 16:9 ទាក់ទាញពី Collage + ចំណងជើង"""
+    if not GEMINI_API_KEY:
+        return None
+
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    prompt = (
+        f"Create a high-impact 16:9 YouTube news/story thumbnail (1280x720) combining the scenes from the attached image "
+        f"for the video titled: '{video_title}'. "
+        "Add bold Khmer headline text with thick dark outline and vibrant yellow/white highlight so it stands out clearly, "
+        "add subtle red/yellow indicator arrows or highlight rings on key subjects, boost contrast and clarity, "
+        "and add a sleek bottom bar with a concise Khmer summary/location tag. Keep faces clear and natural."
+    )
+
+    with open(collage_path, "rb") as f:
+        img_bytes = f.read()
+
+    models_to_try = ["gemini-2.5-flash-image", "imagen-3.0-generate-002"]
+    for model_name in models_to_try:
+        try:
+            if "imagen" in model_name:
+                res = client.models.generate_images(
+                    model=model_name,
+                    prompt=prompt,
+                    config=genai_types.GenerateImagesConfig(
+                        number_of_images=1,
+                        aspect_ratio="16:9",
+                    ),
+                )
+                if res.generated_images:
+                    raw = res.generated_images[0].image.image_bytes
+                    im = Image.open(io_bytes_to_pil(raw)).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+                    im.save(out_thumb, format="JPEG", quality=95)
+                    return out_thumb
+            else:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=[
+                        genai_types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"),
+                        prompt,
+                    ],
+                    config=genai_types.GenerateContentConfig(
+                        response_modalities=["IMAGE", "TEXT"],
+                    ),
+                )
+                for cand in (res.candidates or []):
+                    for part in (cand.content.parts if cand.content and cand.content.parts else []):
+                        inline = getattr(part, "inline_data", None)
+                        if inline and getattr(inline, "data", None):
+                            im = Image.open(io_bytes_to_pil(inline.data)).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+                            im.save(out_thumb, format="JPEG", quality=95)
+                            return out_thumb
+        except Exception:
+            continue
+
+    return None
+
+
+def io_bytes_to_pil(data: bytes):
+    import io
+    return io.BytesIO(data)
+
+
+def fallback_pillow_thumbnail(collage_path: str, video_title: str, out_thumb: str):
+    """បម្រុងទុកដោយ Pillow + Font ខ្មែរ បើ AI Image មិនឆ្លើយតប"""
+    img = Image.open(collage_path).convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+    draw = ImageDraw.Draw(img)
+
+    # ដាក់ស្រមោលខ្មៅផ្នែកខាងក្រោមដើម្បីឱ្យអក្សរលេចច្បាស់
+    draw.rectangle([0, 500, 1280, 720], fill=(15, 23, 42))
+    draw.rectangle([0, 665, 1280, 720], fill=(220, 38, 38))
+
+    font_big = load_khmer_font(46)
+    font_small = load_khmer_font(28)
+
+    headline = (video_title or "ចំណុចទាក់ទាញក្នុងវីដេអូ")[:36]
+    draw.text((32, 525), headline, font=font_big, fill=(255, 230, 0))
+    draw.text((32, 675), "Make by thesal", font=font_small, fill=(255, 255, 255))
+
+    remove_file(out_thumb)
+    img.save(out_thumb, format="JPEG", quality=95)
+
+
+def build_thumbnail_workflow(video_path: str, video_title: str, out_thumb: str, prefix: str) -> str:
+    frames = extract_3_frames(video_path, prefix)
+    if len(frames) < 2:
+        raise ValueError("មិនអាចទាញរូបភាពពីវីដេអូបានគ្រប់គ្រាន់ទេ។")
+
+    collage_path = f"{prefix}_collage.jpg"
     try:
-        if len(ordered) >= 3:
-            img_hero = Image.open(ordered[0]).convert("RGB").resize((840, 720), Image.Resampling.LANCZOS)
-            img_s1 = Image.open(ordered[1]).convert("RGB").resize((430, 355), Image.Resampling.LANCZOS)
-            img_s2 = Image.open(ordered[2]).convert("RGB").resize((430, 355), Image.Resampling.LANCZOS)
-
-            canvas.paste(img_hero, (0, 0))
-            canvas.paste(img_s1, (850, 0))
-            canvas.paste(img_s2, (850, 365))
-
-            draw.rectangle([840, 0, 850, 720], fill=(255, 255, 255))
-            draw.rectangle([850, 355, 1280, 365], fill=(255, 255, 255))
-        else:
-            half_w = width // 2
-            img_l = Image.open(ordered[0]).convert("RGB").resize((half_w - 5, height), Image.Resampling.LANCZOS)
-            img_r = Image.open(ordered[1]).convert("RGB").resize((half_w - 5, height), Image.Resampling.LANCZOS)
-            canvas.paste(img_l, (0, 0))
-            canvas.paste(img_r, (half_w + 5, 0))
-            draw.rectangle([half_w - 5, 0, half_w + 5, height], fill=(255, 255, 255))
-
-        draw.rectangle([25, 650, 520, 698], fill=(220, 38, 38))
-        draw.text((40, 666), f"AI PICK: {hook_text}", fill=(255, 255, 255))
-
-        draw.rectangle([1035, 668, 1265, 708], fill=(0, 0, 0))
-        draw.text((1055, 679), "Make by thesal", fill=(255, 255, 255))
-
-        remove_file(out_thumb)
-        canvas.save(out_thumb, format="JPEG", quality=95)
+        create_collage_base(frames, collage_path)
+        ai_out = generate_ai_thumbnail_image(collage_path, video_title, out_thumb)
+        if not ai_out or not os.path.exists(out_thumb):
+            fallback_pillow_thumbnail(collage_path, video_title, out_thumb)
     finally:
+        remove_file(collage_path)
         for fp in frames:
             remove_file(fp)
 
-    if not os.path.exists(out_thumb):
-        raise FileNotFoundError("មិនអាចបង្កើត File Thumbnail បានទេ។")
-
-    return out_thumb, hook_text
+    return out_thumb
 
 
 @bot.message_handler(commands=["start"])
@@ -241,7 +288,7 @@ def on_two_buttons_click(call):
         user_mode[cid] = "AI_THUMB"
         bot.send_message(
             cid,
-            "🤖 <b>បង្កើត ថាមនែល by AI</b>\nសូមផ្ញើ <b>Link វីដេអូ</b> ចូលមកទីនេះ ខ្ញុំនឹងទាញវីដេអូ រកចំណុចទាក់ទាញក្នុងវីដេអូ និងបង្កើតជា <b>ថាមនែល</b> ជូន!",
+            "🤖 <b>បង្កើត ថាមនែល by AI</b>\nសូមផ្ញើ <b>Link វីដេអូ</b> ចូលមកទីនេះ ខ្ញុំនឹងទាញវីដេអូ យករូបភាពក្នុងវីដេអូ និងបង្កើតជា <b>ថាមនែល</b> ជូន!",
         )
 
 
@@ -289,16 +336,16 @@ def on_link_message(message):
         return
 
     if mode == "AI_THUMB":
-        wait_msg = bot.send_message(cid, "🤖 កំពុងទាញវីដេអូ ស្វែងរកចំណុចទាក់ទាញ និងបង្កើត ថាមនែល by AI... ⏳")
+        wait_msg = bot.send_message(cid, "🤖 កំពុងទាញវីដេអូ និងបង្កើត ថាមនែល by AI... ⏳")
         try:
             _, title = download_video_from_link(url, video_path)
-            _, hook = build_ai_thumbnail(video_path, title, thumb_path, f"f_{stamp}")
+            build_thumbnail_workflow(video_path, title, thumb_path, f"f_{stamp}")
 
             with open(thumb_path, "rb") as img_f:
                 bot.send_photo(
                     cid,
                     img_f,
-                    caption=f"🤖 <b>ថាមនែល by AI (1280x720)</b> រួចរាល់! ✅\n🔥 Hook: <b>{hook}</b>\nMake by thesal",
+                    caption="🤖 <b>ថាមនែល by AI (1280x720)</b> រួចរាល់! ✅\nMake by thesal",
                 )
             try:
                 bot.delete_message(cid, wait_msg.message_id)
@@ -315,5 +362,5 @@ def on_link_message(message):
 
 if __name__ == "__main__":
     bot.remove_webhook()
-    print("Thesal Bot with new token is running...")
+    print("Thesal Bot with AI Thumbnail is running...")
     bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
